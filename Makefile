@@ -3,18 +3,21 @@ CFLAGS = -Wall
 
 default: biceps
 
-biceps: biceps.o creme.o
-	$(CC) $(CFLAGS) -o biceps biceps.o creme.o
+# -lreadline est nécessaire pour utiliser la bibliothèque readline qui gère l'historique et l'édition de ligne dans biceps
+biceps: biceps.o creme.o gescom.o
+	$(CC) $(CFLAGS) -o biceps biceps.o creme.o gescom.o -lreadline
 
-biceps.o: biceps.c creme.h
+biceps.o: biceps.c creme.h gescom.h
 	$(CC) $(CFLAGS) -c biceps.c
 
 creme.o: creme.c creme.h
 	$(CC) $(CFLAGS) -c creme.c
 
+gescom.o: gescom.c gescom.h
+	$(CC) $(CFLAGS) -c gescom.c
+
 trace: CFLAGS += -DTRACE
 trace: clean biceps
-
 
 servudp: servudp.c
 	$(CC) $(CFLAGS) -o servudp servudp.c
