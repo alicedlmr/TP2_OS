@@ -185,9 +185,13 @@ int beuip_serveur(const char* pseudo) {
 
             if (code == '3' && provient_du_client_local) {
                 // Commande "liste"
-                printf("\n=== Liste des etudiants presents ===\n");
-                for (int i = 0; i < nb_utilisateurs; i++) {
-                    printf("- %s (%s)\n", user_table[i].pseudo, format_ip(user_table[i].ip));
+                printf("=== Liste des etudiants presents ===\n");
+                if (nb_utilisateurs == 0) {
+                    printf(" (Personne n'est connecte pour le moment)\n");
+                } else {
+                    for (int i = 0; i < nb_utilisateurs; i++) {
+                        printf("- %s (%s)\n", user_table[i].pseudo, format_ip(user_table[i].ip));
+                    }
                 }
                 printf("====================================\n");
             }
