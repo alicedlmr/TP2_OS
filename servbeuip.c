@@ -5,10 +5,15 @@
 #include <sys/socket.h>
 #include <netdb.h>
 #include <arpa/inet.h>
+#include <signal.h>
 
 #define PORT 9998
 #define LBUF 512
 #define MAX_UTILISATEURS 255
+
+//Variable globale
+int sid;
+char mon_pseudo[256];
 
 // Structure pour stocker les couples IP + pseudo
 struct User {
@@ -47,13 +52,35 @@ void ajout_utilisateur(unsigned long ip, const char* pseudo) {
     }
 }
 
+//Code 0 
+void gerer_arret(int sig) {
+    struct sockaddr_in BcastSock;
+    memset(&BcastSock, 0, sizeof(BcastSock));
+    BcastSock.sin_family = AF_INET;
+    BcastSock.sin_port = htons(PORT);
+    BcastSock.sin_addr.s_addr = inet_addr("192.168.88.255");
+
+    char message_broadcast[LBUF];
+    snprintf(message_broadcast, sizeof(message_broadcast), "0BEUIP%s", mon_pseudo);
+    
+    // Envoi du broadcast de deconnexion
+    sendto(sid, message_broadcast, strlen(message_broadcast), 0, (struct sockaddr *)&BcastSock, sizeof(BcastSock));
+    
+    printf("\nSignal %d recu. Message de deconnexion (code 0) envoye. Arret du serveur.\n", sig);
+    exit(0); // Fermeture propre
+}
+
 int main(int argc, char* argv[]) {
-    int sid, n;
+    int n;
     struct sockaddr_in SockConf, Sock, BcastSock;
     socklen_t ls;
     // Buffer pour recevoir les messages, on ajoute 1 pour le caractere de fin de chaine '\0'
     char buf[LBUF+1];
-    char mon_pseudo[256];
+    //char mon_pseudo[256];
+
+    // Enregistrement des signaux (Ctrl+C ou kill)
+    signal(SIGINT, gerer_arret);
+    signal(SIGTERM, gerer_arret);
 
     // Verification des parametres (1 seul parametre : le pseudo)
     if (argc != 2) {
@@ -199,18 +226,24 @@ int main(int argc, char* argv[]) {
                 strcpy(&tampon_transfert[6], message_global);
                 int taille_transfert = 6 + strlen(message_global) + 1;
 
+                int messages_envoyes = 0;
+
                 // On boucle sur tous les utilisateurs pour leur envoyer
                 for (int i = 0; i < nb_utilisateurs; i++) {
-                    struct sockaddr_in AdresseDestinataire;
-                    memset(&AdresseDestinataire, 0, sizeof(AdresseDestinataire));
-                    AdresseDestinataire.sin_family = AF_INET;
-                    AdresseDestinataire.sin_port = htons(PORT);
-                    AdresseDestinataire.sin_addr.s_addr = htonl(user_table[i].ip);
+                    if (strcmp(user_table[i].pseudo, mon_pseudo) != 0) {
+                        struct sockaddr_in AdresseDestinataire;
+                        memset(&AdresseDestinataire, 0, sizeof(AdresseDestinataire));
+                        AdresseDestinataire.sin_family = AF_INET;
+                        AdresseDestinataire.sin_port = htons(PORT);
+                        AdresseDestinataire.sin_addr.s_addr = htonl(user_table[i].ip);
+                        
+                        sendto(sid, tampon_transfert, taille_transfert, 0, 
+                            (struct sockaddr*)&AdresseDestinataire, sizeof(AdresseDestinataire));
                     
-                    sendto(sid, tampon_transfert, taille_transfert, 0, 
-                          (struct sockaddr*)&AdresseDestinataire, sizeof(AdresseDestinataire));
+                        messages_envoyes++;
+                    }
                 }
-                printf("Message diffuse a tout le reseau.\n");
+                printf("Message diffuse a tout le reseau (%d destinataires).\n", messages_envoyes);
             }
             else if (code == '9') {
                 // Reception d'un message entrant d'un autre etudiant
@@ -248,6 +281,21 @@ int main(int argc, char* argv[]) {
                     printf("[A TOUT LE MONDE] %s a dit : %s\n", pseudo_expediteur, message_recu);
                 } else {
                     printf("[A TOUT LE MONDE] IP non enregistree (%s) a dit : %s\n", format_ip(sender_ip), message_recu);
+                }
+            } else if (code == '0') {
+                // Reception d'un message de deconnexion
+                for (int i = 0; i < nb_utilisateurs; i++) {
+                    if (user_table[i].ip == sender_ip) {
+                        printf("L'utilisateur %s (%s) a quitte le reseau. Suppression de la table.\n", 
+                               user_table[i].pseudo, format_ip(sender_ip));
+                        
+                        // Suppression en decalant les elements suivants vers la gauche
+                        for (int j = i; j < nb_utilisateurs - 1; j++) {
+                            user_table[j] = user_table[j + 1];
+                        }
+                        nb_utilisateurs--; // On reduit la taille de la table
+                        break;
+                    }
                 }
             }
         }
