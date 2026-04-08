@@ -1,17 +1,26 @@
-default : servudp cliudp servbeuip clibeuip
+CC = gcc
+CFLAGS = -Wall
 
-cliudp : cliudp.c
-	cc -Wall -o cliudp cliudp.c
+default: biceps
 
-servudp : servudp.c
-	cc -Wall -o servudp servudp.c
+biceps: biceps.o creme.o
+	$(CC) $(CFLAGS) -o biceps biceps.o creme.o
 
-clibeuip : clibeuip.c
-	cc -Wall -o clibeuip clibeuip.c
+biceps.o: biceps.c creme.h
+	$(CC) $(CFLAGS) -c biceps.c
 
-servbeuip : servbeuip.c
-	cc -Wall -o servbeuip servbeuip.c
+creme.o: creme.c creme.h
+	$(CC) $(CFLAGS) -c creme.c
 
-clean :
-	rm -f cliudp servudp clibeuip servbeuip
+trace: CFLAGS += -DTRACE
+trace: clean biceps
 
+
+servudp: servudp.c
+	$(CC) $(CFLAGS) -o servudp servudp.c
+
+cliudp: cliudp.c
+	$(CC) $(CFLAGS) -o cliudp cliudp.c
+
+clean:
+	rm -f *.o biceps servudp cliudp
