@@ -12,3 +12,21 @@ exit
 beuip start alice
 mess liste
 exit
+beuip start alice
+beuip
+mess
+mess liste
+beuip stop
+make clean 
+git status
+git add Makefile biceps.c .historique_biceps
+git commit -m "version 2 biceps"
+git commit -m "version.2 biceps"
+git commit -m "biceps v2"
+git status
+git commit 
+beuip start alice
+mess
+mess mt oh
+beuip stop
+exit
