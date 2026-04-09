@@ -1,0 +1,14 @@
+beuip
+beuip start alice
+beuip stop
+mess
+mess liste
+mess mt coucou
+beuip start alice
+mess liste
+mess liste
+mess mt coucou
+exit
+beuip start alice
+mess liste
+exit
