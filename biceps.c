@@ -40,7 +40,7 @@ int Sortie(int N, char *P[]) {
 
 // version : affiche la version du programme et la date de compilation   
 int vers(int N, char **P) {
-    printf("biceps version 2.0 - %s\n", __DATE__);
+    printf("biceps version 2.2 - %s\n", __DATE__);
     return 1;
 }
 
@@ -253,7 +253,7 @@ int main() {
     sprintf(prompt, "%s@%s%c ", nomutilisateur, nommachine, suffixe);
 
     // Boucle interactive 
-    printf("Vous êtes dans biceps v2.0 \n");
+    printf("Vous êtes dans biceps v2.2 \n");
     
     while (1) {
         // affichage du prompt et lecture de la commande avec readline
