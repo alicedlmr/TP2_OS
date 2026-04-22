@@ -27,3 +27,5 @@ cliudp: cliudp.c
 
 clean:
 	rm -f *.o biceps servudp cliudp
+
+.PHONY: default clean trace

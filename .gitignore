@@ -1,0 +1,9 @@
+# Ignorer tous les fichiers objets compilés
+*.o
+
+# Ignorer les exécutables générés
+biceps
+
+# Ignorer les fichiers temporaires de certains éditeurs de texte
+*~
+*.swp
