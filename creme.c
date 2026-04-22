@@ -13,7 +13,6 @@
 #define PORT 9998
 #define PORT_CIBLE 9998
 #define LBUF 512
-#define MAX_UTILISATEURS 255
 #define IP_BOUCLE_LOCALE "127.0.0.1"
 #define TAILLE_MAX_TAMPON 512
 //#define ADRESSE_BROADCAST "192.168.88.255"
@@ -24,17 +23,71 @@
 int sid;
 char mon_pseudo[256];
 
-// Structure pour stocker les couples IP + pseudo
-struct User {
-    unsigned long ip;
-    char pseudo[256];
-};
-
-struct User user_table[MAX_UTILISATEURS];
-int nb_utilisateurs = 0;
+struct elt *tete_liste = NULL;
 
 // Variable pour le mutex
 pthread_mutex_t mutex_table = PTHREAD_MUTEX_INITIALIZER;
+
+//Fonction de gestion de la liste chainee
+// Ajout trie ou mise a jour 
+void ajouteElt(char *pseudo, char *adip) {
+    pthread_mutex_lock(&mutex_table);
+    struct elt **c = &tete_liste;
+    
+    // On avance tant qu'on est plus petit alphabetiquement
+    while (*c && strcmp((*c)->nom, pseudo) < 0) c = &(*c)->next;
+    
+    if (*c && strcmp((*c)->nom, pseudo) == 0) {
+        // Le pseudo existe, on met juste a jour l'IP
+        strncpy((*c)->adip, adip, 15); (*c)->adip[15] = '\0';
+    } else {
+        // On ne l'a pas trouve, on l'insere a la position trouvee
+        struct elt *n = malloc(sizeof(struct elt));
+        if (n) {
+            strncpy(n->nom, pseudo, LPSEUDO); n->nom[LPSEUDO] = '\0';
+            strncpy(n->adip, adip, 15); n->adip[15] = '\0';
+            n->next = *c; *c = n; // Insertion magique grace au double pointeur
+        }
+    }
+    pthread_mutex_unlock(&mutex_table);
+}
+
+// Suppression via l'adresse IP 
+void supprimeElt(char *adip) {
+    pthread_mutex_lock(&mutex_table);
+    struct elt **c = &tete_liste;
+    
+    while (*c) {
+        if (strcmp((*c)->adip, adip) == 0) {
+            struct elt *a_supprimer = *c;
+            *c = (*c)->next; // On "saute" l'element dans la liste
+            printf("\n%s a quitte le reseau. Suppression.\n", a_supprimer->nom);
+            free(a_supprimer);
+            break; // On a trouve et supprime, on arrete la boucle
+        }
+        c = &(*c)->next;
+    }
+    
+    pthread_mutex_unlock(&mutex_table);
+}
+
+// Affichage de la liste 
+void listeElts(void) {
+    pthread_mutex_lock(&mutex_table);
+    
+    printf("\n=== Liste des etudiants presents ===\n");
+    if (!tete_liste) printf(" (Personne n'est connecte pour le moment)\n");
+    
+    // Boucle for ultra-compacte pour parcourir la liste
+    for (struct elt *c = tete_liste; c != NULL; c = c->next) {
+        printf("- %s (%s)\n", c->nom, c->adip);
+    }
+    printf("====================================\n");
+    
+    pthread_mutex_unlock(&mutex_table);
+}
+
+
 
 // Fonction utilitaire pour formater l'adresse IP en chaine de caracteres
 char* format_ip(unsigned long A) {
@@ -45,7 +98,7 @@ char* format_ip(unsigned long A) {
 }
 
 // Fonction pour ajouter ou mettre a jour un utilisateur sans faire de doublon
-void ajout_utilisateur(unsigned long ip, const char* pseudo) {
+/*void ajout_utilisateur(unsigned long ip, const char* pseudo) {
     pthread_mutex_lock(&mutex_table);
     for (int i = 0; i < nb_utilisateurs; i++) {
         if (user_table[i].ip == ip) {
@@ -67,7 +120,7 @@ void ajout_utilisateur(unsigned long ip, const char* pseudo) {
 #endif
         pthread_mutex_unlock(&mutex_table);
     }
-}
+}*/
 
 // Code 0 - Fonction declenchee a l'arret du serveur
 void gerer_arret(int sig) {
@@ -187,7 +240,7 @@ void* serveur_udp(void* p) {
 
             // On ajoute ou met a jour l'utilisateur dans la table
             if (code == '1' || code == '2') {
-                ajout_utilisateur(sender_ip, sender_pseudo);
+                ajouteElt(sender_pseudo, format_ip(sender_ip));
             }
 
             // Si le message recu est un broadcast (code '1'), on repond par un AR (code '2')
@@ -291,15 +344,19 @@ void* serveur_udp(void* p) {
                 printf("[TRACE] Message diffuse a tout le reseau (%d destinataires).\n", messages_envoyes);
 #endif
             }*/
-            /*else*/if (code == '9') {
+    /*else*/if (code == '9') {
                 // Reception d'un message entrant d'un autre etudiant
                 char* message_recu = &buf[6];
                 char* pseudo_expediteur = "Inconnu";
+                char* ip_formattee = format_ip(sender_ip);
                 
-                // On identifie l'expediteur grace a son IP
-                for (int i = 0; i < nb_utilisateurs; i++) {
-                    if (user_table[i].ip == sender_ip) {
-                        pseudo_expediteur = user_table[i].pseudo;
+                // On verrouille la liste pendant qu'on la lit
+                pthread_mutex_lock(&mutex_table);
+                
+                // On identifie l'expediteur grace a son IP en parcourant la liste chainee
+                for (struct elt *c = tete_liste; c != NULL; c = c->next) {
+                    if (strcmp(c->adip, ip_formattee) == 0) {
+                        pseudo_expediteur = c->nom;
                         break;
                     }
                 }
@@ -307,18 +364,25 @@ void* serveur_udp(void* p) {
                 if (strcmp(pseudo_expediteur, "Inconnu") != 0) {
                     printf("\nMessage de %s : %s\n", pseudo_expediteur, message_recu);
                 } else {
-                    printf("\nMessage recu d'une IP non enregistree (%s) : %s\n", format_ip(sender_ip), message_recu);
+                    printf("\nMessage recu d'une IP non enregistree (%s) : %s\n", ip_formattee, message_recu);
                 }
+                
+                // On debloque apres avoir fini l'affichage
+                pthread_mutex_unlock(&mutex_table);
             }
             else if (code == '8') {
-                // Reception d'un message entrant destine a TOUT LE MONDE (protocole ameliore)
+                // Reception d'un message entrant destine a TOUT LE MONDE
                 char* message_recu = &buf[6];
                 char* pseudo_expediteur = "Inconnu";
+                char* ip_formattee = format_ip(sender_ip);
                 
-                // On identifie l'expediteur grace a son IP
-                for (int i = 0; i < nb_utilisateurs; i++) {
-                    if (user_table[i].ip == sender_ip) {
-                        pseudo_expediteur = user_table[i].pseudo;
+                // On verrouille la liste pendant qu'on la lit
+                pthread_mutex_lock(&mutex_table);
+                
+                // On identifie l'expediteur grace a son IP en parcourant la liste chainee
+                for (struct elt *c = tete_liste; c != NULL; c = c->next) {
+                    if (strcmp(c->adip, ip_formattee) == 0) {
+                        pseudo_expediteur = c->nom;
                         break;
                     }
                 }
@@ -326,29 +390,18 @@ void* serveur_udp(void* p) {
                 if (strcmp(pseudo_expediteur, "Inconnu") != 0) {
                     printf("\n[A TOUT LE MONDE] %s a dit : %s\n", pseudo_expediteur, message_recu);
                 } else {
-                    printf("\n[A TOUT LE MONDE] IP non enregistree (%s) a dit : %s\n", format_ip(sender_ip), message_recu);
+                    printf("\n[A TOUT LE MONDE] IP non enregistree (%s) a dit : %s\n", ip_formattee, message_recu);
                 }
-            } else if (code == '0') {
-                pthread_mutex_lock(&mutex_table);
-                // Reception d'un message de deconnexion
-                for (int i = 0; i < nb_utilisateurs; i++) {
-                    if (user_table[i].ip == sender_ip) {
-                        printf("\nL'utilisateur %s (%s) a quitte le reseau. Suppression de la table.\n", 
-                               user_table[i].pseudo, format_ip(sender_ip));
-                        
-                        // Suppression en decalant les elements suivants vers la gauche
-                        for (int j = i; j < nb_utilisateurs - 1; j++) {
-                            user_table[j] = user_table[j + 1];
-                        }
-                        nb_utilisateurs--; // On reduit la taille de la table
-                        break;
-                    }
-                }
+                
+                // On debloque apres avoir fini l'affichage
                 pthread_mutex_unlock(&mutex_table);
+            } 
+            else if (code == '0') {
+                // Reception d'un message de deconnexion
+                supprimeElt(format_ip(sender_ip));
             }
         }
     }
-    //return 0;
     return NULL; // Pour respecter la signature de la fonction thread, on renvoie un pointeur
 }
 
@@ -386,7 +439,6 @@ void* serveur_udp(void* p) {
 
 //Nouvelle fonction de commande interne
 void commande(char octet1, char *message, char *pseudo_cible) {
-    pthread_mutex_lock(&mutex_table);
 
     switch(octet1) {
         case '3': beuip_cmd_liste(); break;
@@ -395,31 +447,51 @@ void commande(char octet1, char *message, char *pseudo_cible) {
         case '0': beuip_cmd_arret(); break;
     }
 
-    pthread_mutex_unlock(&mutex_table);
 }
 
 void beuip_cmd_liste() {
+    // On verrouille la lecture de la liste
+    pthread_mutex_lock(&mutex_table);
+    
     printf("\n=== Liste des etudiants presents ===\n");
-    if (nb_utilisateurs == 0) printf(" (Personne n'est connecte pour le moment)\n");
+    if (tete_liste == NULL) printf(" (Personne n'est connecte pour le moment)\n");
     else {
-        for (int i = 0; i < nb_utilisateurs; i++)
-            printf("- %s (%s)\n", user_table[i].pseudo, format_ip(user_table[i].ip));
+        // Parcours de la liste chainee
+        for (struct elt *c = tete_liste; c != NULL; c = c->next) {
+            // L'adresse IP est deja au format chaine de caracteres (c->adip)
+            printf("- %s (%s)\n", c->nom, c->adip);
+        }
     }
     printf("====================================\n");
+    
+    // On deblocque la liste
+    pthread_mutex_unlock(&mutex_table);
 }
 
 void beuip_cmd_prive(char *message, char *pseudo_cible) {
-    unsigned long ip_cible = 0;
-    for (int i = 0; i < nb_utilisateurs; i++) {
-        if (strcmp(user_table[i].pseudo, pseudo_cible) == 0) {
-            ip_cible = user_table[i].ip; break;
+    char ip_cible_str[16] = ""; // Pour stocker l'IP trouvee au format chaine
+    
+    // On verrouille pour chercher l'utilisateur
+    pthread_mutex_lock(&mutex_table);
+    for (struct elt *c = tete_liste; c != NULL; c = c->next) {
+        if (strcmp(c->nom, pseudo_cible) == 0) {
+            strcpy(ip_cible_str, c->adip); // On copie l'IP
+            break;
         }
     }
-    if (ip_cible != 0) {
+    pthread_mutex_unlock(&mutex_table);
+
+    // Si la chaine n'est pas vide, on a trouve l'utilisateur
+    if (strlen(ip_cible_str) > 0) {
         char tampon[LBUF];
         tampon[0] = '9'; strcpy(&tampon[1], "BEUIP"); strcpy(&tampon[6], message);
+        
         struct sockaddr_in Dest; memset(&Dest, 0, sizeof(Dest));
-        Dest.sin_family = AF_INET; Dest.sin_port = htons(PORT); Dest.sin_addr.s_addr = htonl(ip_cible);
+        Dest.sin_family = AF_INET; 
+        Dest.sin_port = htons(PORT); 
+        // inet_addr() convertit l'IP format texte en format reseau !
+        Dest.sin_addr.s_addr = inet_addr(ip_cible_str); 
+        
         sendto(sid, tampon, 6 + strlen(message) + 1, 0, (struct sockaddr*)&Dest, sizeof(Dest));
         printf("Message envoye a %s.\n", pseudo_cible);
     } else {
@@ -431,14 +503,24 @@ void beuip_cmd_tous(char *message) {
     char tampon[LBUF];
     tampon[0] = '8'; strcpy(&tampon[1], "BEUIP"); strcpy(&tampon[6], message);
     int count = 0;
-    for (int i = 0; i < nb_utilisateurs; i++) {
-        if (strcmp(user_table[i].pseudo, mon_pseudo) != 0) {
+    
+    // On verrouille la liste pendant l'envoi a tout le monde
+    pthread_mutex_lock(&mutex_table);
+    for (struct elt *c = tete_liste; c != NULL; c = c->next) {
+        // On n'envoie pas le message a soi-meme
+        if (strcmp(c->nom, mon_pseudo) != 0) {
             struct sockaddr_in Dest; memset(&Dest, 0, sizeof(Dest));
-            Dest.sin_family = AF_INET; Dest.sin_port = htons(PORT); Dest.sin_addr.s_addr = htonl(user_table[i].ip);
+            Dest.sin_family = AF_INET; 
+            Dest.sin_port = htons(PORT); 
+            // Conversion de la chaine c->adip en IP reseau
+            Dest.sin_addr.s_addr = inet_addr(c->adip);
+            
             sendto(sid, tampon, 6 + strlen(message) + 1, 0, (struct sockaddr*)&Dest, sizeof(Dest));
             count++;
         }
     }
+    pthread_mutex_unlock(&mutex_table);
+    
     printf("Message diffuse a %d etudiant(s).\n", count);
 }
 

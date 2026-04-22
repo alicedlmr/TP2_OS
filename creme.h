@@ -33,5 +33,19 @@ void beuip_cmd_arret();
 // On fusionne les fonctions pour les commandes internes 
 void commande(char octet1, char *message, char *pseudo);
 
+//LISTE CHAINEE
+// Definition de la longueur maximum du pseudo
+#define LPSEUDO 23
+
+// Definition de la structure de la liste chainee
+struct elt {
+    char nom[LPSEUDO+1]; // nom de l'element
+    char adip[16];       // IPv4 de l'element
+    struct elt *next;    // adresse du prochain element
+};
+
+// Variable globale pour la tete de la liste, remplace user_table
+extern struct elt *tete_liste;
+
 
 #endif

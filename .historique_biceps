@@ -38,9 +38,16 @@ exit
 mess mp bob salut 
 beuip start bob
 beuip start bob
-beuip start alice
+beuip start bob
 mess liste
-beuip start alice
-mess liste
+beuip start bob
 mess mp bob salut 
+mess liste
+mess mp alice salut 
+mess mt oui
+beuip start alice
+mess mt oui
+mess mp bob salut 
+mess mp bob salut 
+mess liste
 mess mp bob salut 
