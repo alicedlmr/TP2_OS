@@ -453,22 +453,24 @@ void beuip_cmd_liste() {
     // On verrouille la lecture de la liste
     pthread_mutex_lock(&mutex_table);
     
-    printf("\n=== Liste des etudiants presents ===\n");
+    //printf("\n=== Liste des etudiants presents ===\n");
     if (tete_liste == NULL) printf(" (Personne n'est connecte pour le moment)\n");
     else {
-        // Parcours de la liste chainee
-        for (struct elt *c = tete_liste; c != NULL; c = c->next) {
-            // L'adresse IP est deja au format chaine de caracteres (c->adip)
-            printf("- %s (%s)\n", c->nom, c->adip);
+        // On deroule la liste chainee
+        struct elt *courant = tete_liste;
+        while (courant != NULL) {
+            // Respect strict du format "IP : nom"
+            printf("%s : %s\n", courant->adip, courant->nom);
+            courant = courant->next;
         }
     }
-    printf("====================================\n");
+    //printf("====================================\n");
     
     // On deblocque la liste
     pthread_mutex_unlock(&mutex_table);
 }
 
-void beuip_cmd_prive(char *message, char *pseudo_cible) {
+void beuip_cmd_prive(char *pseudo_cible, char *message) {
     char ip_cible_str[16] = ""; // Pour stocker l'IP trouvee au format chaine
     
     // On verrouille pour chercher l'utilisateur
@@ -489,7 +491,7 @@ void beuip_cmd_prive(char *message, char *pseudo_cible) {
         struct sockaddr_in Dest; memset(&Dest, 0, sizeof(Dest));
         Dest.sin_family = AF_INET; 
         Dest.sin_port = htons(PORT); 
-        // inet_addr() convertit l'IP format texte en format reseau !
+        // inet_addr() convertit l'IP format texte en format reseau 
         Dest.sin_addr.s_addr = inet_addr(ip_cible_str); 
         
         sendto(sid, tampon, 6 + strlen(message) + 1, 0, (struct sockaddr*)&Dest, sizeof(Dest));

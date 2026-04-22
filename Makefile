@@ -25,7 +25,14 @@ servudp: servudp.c
 cliudp: cliudp.c
 	$(CC) $(CFLAGS) -o cliudp cliudp.c
 
+memory-leak: CFLAGS = -g -O0 -Wall -Werror -pthread
+memory-leak: clean
+	$(CC) $(CFLAGS) -c biceps.c
+	$(CC) $(CFLAGS) -c creme.c
+	$(CC) $(CFLAGS) -c gescom.c
+	$(CC) $(CFLAGS) -o biceps biceps.o creme.o gescom.o -lreadline -pthread
+
 clean:
 	rm -f *.o biceps servudp cliudp
 
-.PHONY: default clean trace
+.PHONY: default clean trace memory-leak

@@ -81,9 +81,13 @@ int pwd(int N, char **P) {
 // Commandes pour gérer le serveur BEUIP 
 //beuip start <pseudo> : lance le serveur en arrière-plan avec le pseudo spécifié 
 //beuip stop : arrête le serveur s'il est en cours d'exécution
+//beuip list : affiche la liste des utilisateurs presents au format "IP : nom", code '3'
+//beuip message <pseudo> <message> : envoie un message prive à l'utilisateur spécifié, code '4'
+//beuip message all <message> : envoie un message à tous les utilisateurs du reseau, code '5'
+
 int commande_beuip(int N, char **P) {
     if (N < 2) {
-        printf("Utilisation : beuip start <pseudo> OU beuip stop\n");
+        printf("Utilisation : beuip <start|stop|list|message>\n");
         return 1;
     }
 
@@ -98,7 +102,6 @@ int commande_beuip(int N, char **P) {
             return 1;
         }
 
-        
         char *pseudo_pour_thread = strdup(P[2]);
         // Création du thread pour le serveur UDP
         // pthread_create() permet de lancer la fonction serveur_udp dans un thread en arriere-plan
@@ -134,9 +137,36 @@ int commande_beuip(int N, char **P) {
         serveur_actif = 0; // On reinitialise le statut car le serveur est maintenant arrete
         printf("[biceps] Serveur BEUIP arrete.\n");
     } 
-    else {
-        printf("Utilisation : beuip start <pseudo> OU beuip stop\n");
+    else if (strcmp(P[1], "list") == 0) {
+        // Affiche la liste des utilisateurs connectés, code '3'
+        commande('3', NULL, NULL);
     }
+    else if (strcmp(P[1], "message") == 0) {
+        if (N < 4) {
+            printf("Utilisation : beuip message <pseudo|all> <message>\n");
+            return 1;
+        }
+
+        // Il faut reconstruire le message si l'utilisateur n'a pas mis de guillemets car gescom a decoupe la ligne en mots
+        char message_complet[512] = "";
+        for (int i = 3; i < N; i++) {
+            strcat(message_complet, P[i]);
+            if (i < N - 1) strcat(message_complet, " "); // Remettre les espaces
+        }
+
+        if (strcmp(P[2], "all") == 0) {
+            // Envoie un message à tout le monde, code '5' + message
+            commande('5', message_complet, NULL);
+        } else {
+            // Envoie un message privé à un utilisateur, code '4' + pseudo + message
+            commande('4', P[2], message_complet);
+        }
+    }
+    else {
+        printf("Sous-commande inconnue. Utilisation : beuip <start|stop|list|message>\n");
+    }
+
+    usleep(100000); // Petit délai pour s'assurer que les messages sont traités avant d'afficher le prompt à nouveau
     return 1;
 }
 
@@ -145,7 +175,7 @@ int commande_beuip(int N, char **P) {
 //mess liste : affiche la liste des utilisateurs connectés, code '3' 
 // mess mp <pseudo> <msg>: envoie un message privé à un utilisateur, code '4' + pseudo + message
 // mess mt <msg> : envoie un message à tout le monde, code '5' + message
-int commande_mess(int N, char **P) {
+/*int commande_mess(int N, char **P) {
     if (N < 2) {
         printf("Utilisation :\n");
         printf("  mess liste\n");
@@ -192,7 +222,7 @@ int commande_mess(int N, char **P) {
 
     usleep(100000); // Petit délai pour s'assurer que les messages sont traités avant d'afficher le prompt à nouveau
     return 1;
-}
+}*/
 
 
 // majComInt: met dans le tableau toutes les fonctions internes que l'on décide d'y mettre et qui sera appelée au tout début du programme
@@ -203,7 +233,7 @@ void majComInt(void) {
     ajouteCom("pwd", pwd);
     // Commandes pour le serveur BEUIP
     ajouteCom("beuip", commande_beuip);
-    ajouteCom("mess", commande_mess);
+    //ajouteCom("mess", commande_mess);
 }
 
 
@@ -242,7 +272,7 @@ int main() {
 
     // construction du prompt -> utilisateur@machine$
     // Taille : user + '@' + host + suffixe + ' ' + '\0'
-    int prompt_size = strlen(nomutilisateur) + strlen(nommachine) + 3; // 3 = '@' + ' ' + '\0'
+    int prompt_size = strlen(nomutilisateur) + strlen(nommachine) + 4; // 4 = '@' + suffixe + ' ' + '\0'
     prompt = (char *)malloc(prompt_size * sizeof(char)); 
 
     if (prompt == NULL) {
