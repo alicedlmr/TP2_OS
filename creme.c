@@ -8,6 +8,7 @@
 #include <signal.h>
 #include <unistd.h>
 #include "creme.h" 
+#include <pthread.h>
 
 #define PORT 9998
 #define PORT_CIBLE 9998
@@ -15,6 +16,9 @@
 #define MAX_UTILISATEURS 255
 #define IP_BOUCLE_LOCALE "127.0.0.1"
 #define TAILLE_MAX_TAMPON 512
+//#define ADRESSE_BROADCAST "192.168.88.255"
+//Adresse pour tests en local
+#define ADRESSE_BROADCAST "255.255.255.255"
 
 // Variable globale
 int sid;
@@ -29,6 +33,9 @@ struct User {
 struct User user_table[MAX_UTILISATEURS];
 int nb_utilisateurs = 0;
 
+// Variable pour le mutex
+pthread_mutex_t mutex_table = PTHREAD_MUTEX_INITIALIZER;
+
 // Fonction utilitaire pour formater l'adresse IP en chaine de caracteres
 char* format_ip(unsigned long A) {
     static char b[16];
@@ -39,11 +46,13 @@ char* format_ip(unsigned long A) {
 
 // Fonction pour ajouter ou mettre a jour un utilisateur sans faire de doublon
 void ajout_utilisateur(unsigned long ip, const char* pseudo) {
+    pthread_mutex_lock(&mutex_table);
     for (int i = 0; i < nb_utilisateurs; i++) {
         if (user_table[i].ip == ip) {
             // L'utilisateur existe deja, on met a jour son pseudo au cas ou
             strncpy(user_table[i].pseudo, pseudo, 255);
             user_table[i].pseudo[255] = '\0';
+            pthread_mutex_unlock(&mutex_table);
             return;
         }
     }
@@ -56,6 +65,7 @@ void ajout_utilisateur(unsigned long ip, const char* pseudo) {
 #ifdef TRACE
         printf("[TRACE] Nouvel utilisateur ajoute : %s (%s)\n", pseudo, format_ip(ip));
 #endif
+        pthread_mutex_unlock(&mutex_table);
     }
 }
 
@@ -65,7 +75,7 @@ void gerer_arret(int sig) {
     memset(&BcastSock, 0, sizeof(BcastSock));
     BcastSock.sin_family = AF_INET;
     BcastSock.sin_port = htons(PORT);
-    BcastSock.sin_addr.s_addr = inet_addr("192.168.88.255");
+    BcastSock.sin_addr.s_addr = inet_addr(ADRESSE_BROADCAST);
 
     char message_broadcast[LBUF];
     snprintf(message_broadcast, sizeof(message_broadcast), "0BEUIP%s", mon_pseudo);
@@ -81,25 +91,33 @@ void gerer_arret(int sig) {
 }
 
 //FONCTION DE LA LIBRAIRIE : SERVEUR - Anciennement le main() de servbeuip.c =========================================================
-int beuip_serveur(const char* pseudo) {
+//int beuip_serveur(const char* pseudo) - ancienne syntaxe
+void* serveur_udp(void* p) {
+    //Conversion du parametre d'entree en chaine de caracteres pour le pseudo
+    //char* pseudo = (char*)p;
+
+    char* pseudo_recu = (char*)p;
+
     int n;
     struct sockaddr_in SockConf, Sock, BcastSock;
     socklen_t ls;
     // Buffer pour recevoir les messages, on ajoute 1 pour le caractere de fin de chaine '\0'
     char buf[LBUF+1];
 
-    // Enregistrement des signaux (Ctrl+C ou kill)
+    // Enregistrement des signaux -> Ctrl+C ou kill pour une fermeture propre du serveur
     signal(SIGINT, gerer_arret);
     signal(SIGTERM, gerer_arret);
 
     // strncpy() permet de copier la chaine pseudo dans mon_pseudo en limitant a 255 caracteres pour eviter les depassements de tampon
-    strncpy(mon_pseudo, pseudo, 255);
+    strncpy(mon_pseudo, pseudo_recu, 255);
     mon_pseudo[255] = '\0';
+    free(pseudo_recu);
 
     // Creation du socket UDP
     if ((sid = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)) < 0) {
         perror("socket");
-        return 2;
+        //return 2;
+        return NULL;
     }
 
     // Autorisation d'envoi en broadcast
@@ -108,7 +126,13 @@ int beuip_serveur(const char* pseudo) {
     // on active l'option SO_BROADCAST pour permettre l'envoi de messages en broadcast sur le reseau local.
     if (setsockopt(sid, SOL_SOCKET, SO_BROADCAST, &broadcastEnable, sizeof(broadcastEnable)) < 0) {
         perror("setsockopt SO_BROADCAST");
-        return 3;
+        return NULL;
+    }
+
+    //Test en local 
+    int reuse = 1;
+    if (setsockopt(sid, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+        perror("setsockopt SO_REUSEADDR");
     }
 
     // Initialisation pour le bind()
@@ -120,7 +144,7 @@ int beuip_serveur(const char* pseudo) {
 
     if (bind(sid, (struct sockaddr *) &SockConf, sizeof(SockConf)) == -1) {
         perror("bind");
-        return 4;
+        return NULL;
     }
 #ifdef TRACE
     printf("[TRACE] Serveur BEUIP attache au port %d avec le pseudo '%s'\n", PORT, mon_pseudo);
@@ -130,7 +154,7 @@ int beuip_serveur(const char* pseudo) {
     memset(&BcastSock, 0, sizeof(BcastSock));
     BcastSock.sin_family = AF_INET;
     BcastSock.sin_port = htons(PORT);
-    BcastSock.sin_addr.s_addr = inet_addr("192.168.88.255");
+    BcastSock.sin_addr.s_addr = inet_addr(ADRESSE_BROADCAST);
 
     // Construction et envoi du message broadcast d'arrivee (code '1')
     char message_broadcast[LBUF];
@@ -147,7 +171,7 @@ int beuip_serveur(const char* pseudo) {
     // Boucle principale d'ecoute des messages entrants
     for (;;) {
         ls = sizeof(Sock);
-        if ((n = recvfrom(sid, buf, LBUF, 0, (struct sockaddr *)&Sock, &ls)) == -1) {
+        if ((n = recvfrom(sid, buf, LBUF-1, 0, (struct sockaddr *)&Sock, &ls)) == -1) {
             perror("recvfrom");
             continue;
         }
@@ -179,11 +203,14 @@ int beuip_serveur(const char* pseudo) {
 #endif
                 }
             }
-            
-            // Verification securite : on s'assure que les codes de commandes viennent bien de notre propre client local
-            int provient_du_client_local = (strcmp(format_ip(sender_ip), "127.0.0.1") == 0);
 
-            if (code == '3' && provient_du_client_local) {
+// ------------------Plus BESOIN de verifier que les commandes viennent du client local grace a la fonction commande qui centralise tout ca------------------
+
+            // Verification securite : on s'assure que les codes de commandes viennent bien de notre propre client local
+            //int provient_du_client_local = (strcmp(format_ip(sender_ip), "127.0.0.1") == 0);
+
+            //Maintenant c'est la fonction commande qui gère cette partie 
+            /*if (code == '3' && provient_du_client_local) {
                 // Commande "liste"
                 printf("=== Liste des etudiants presents ===\n");
                 if (nb_utilisateurs == 0) {
@@ -194,8 +221,8 @@ int beuip_serveur(const char* pseudo) {
                     }
                 }
                 printf("====================================\n");
-            }
-            else if (code == '4' && provient_du_client_local) {
+            }*/
+            /*else if (code == '4' && provient_du_client_local) {
                 // Commande "message a un pseudo"
                 char* pseudo_cible = &buf[6];
                 int position_message = 6 + strlen(pseudo_cible) + 1;
@@ -232,8 +259,8 @@ int beuip_serveur(const char* pseudo) {
                 } else {
                     printf("Erreur : Pseudo '%s' introuvable dans la table.\n", pseudo_cible);
                 }
-            }
-            else if (code == '5' && provient_du_client_local) {
+            }*/
+            /*else if (code == '5' && provient_du_client_local) {
                 // Commande "message a tout le monde"
                 char* message_global = &buf[6];
                 
@@ -263,8 +290,8 @@ int beuip_serveur(const char* pseudo) {
 #ifdef TRACE
                 printf("[TRACE] Message diffuse a tout le reseau (%d destinataires).\n", messages_envoyes);
 #endif
-            }
-            else if (code == '9') {
+            }*/
+            /*else*/if (code == '9') {
                 // Reception d'un message entrant d'un autre etudiant
                 char* message_recu = &buf[6];
                 char* pseudo_expediteur = "Inconnu";
@@ -302,6 +329,7 @@ int beuip_serveur(const char* pseudo) {
                     printf("\n[A TOUT LE MONDE] IP non enregistree (%s) a dit : %s\n", format_ip(sender_ip), message_recu);
                 }
             } else if (code == '0') {
+                pthread_mutex_lock(&mutex_table);
                 // Reception d'un message de deconnexion
                 for (int i = 0; i < nb_utilisateurs; i++) {
                     if (user_table[i].ip == sender_ip) {
@@ -316,17 +344,19 @@ int beuip_serveur(const char* pseudo) {
                         break;
                     }
                 }
+                pthread_mutex_unlock(&mutex_table);
             }
         }
     }
-    return 0;
+    //return 0;
+    return NULL; // Pour respecter la signature de la fonction thread, on renvoie un pointeur
 }
 
 
 //FONCTIONS DE LA LIBRAIRIE : CLIENT - Factorisation du code pour envoyer au serveur local========================================================= 
 
 // Fonction pour simplifier l'envoi des commandes depuis le client
-static int envoyer_udp_local(char* tampon_donnees, int taille_donnees) {
+/*static int envoyer_udp_local(char* tampon_donnees, int taille_donnees) {
     int sock_client;
     struct sockaddr_in adresse_serveur_local;
 
@@ -352,35 +382,70 @@ static int envoyer_udp_local(char* tampon_donnees, int taille_donnees) {
     
     close(sock_client);
     return 0;
+}*/
+
+//Nouvelle fonction de commande interne
+void commande(char octet1, char *message, char *pseudo_cible) {
+    pthread_mutex_lock(&mutex_table);
+
+    switch(octet1) {
+        case '3': beuip_cmd_liste(); break;
+        case '4': if (pseudo_cible) beuip_cmd_prive(message, pseudo_cible); break;
+        case '5': if (message) beuip_cmd_tous(message); break;
+        case '0': beuip_cmd_arret(); break;
+    }
+
+    pthread_mutex_unlock(&mutex_table);
 }
 
-// Envoie le code '3' au serveur local pour afficher la liste
-int beuip_demander_liste() {
-    char tampon_donnees[10];
-    sprintf(tampon_donnees, "3BEUIP");
-    return envoyer_udp_local(tampon_donnees, 6);
+void beuip_cmd_liste() {
+    printf("\n=== Liste des etudiants presents ===\n");
+    if (nb_utilisateurs == 0) printf(" (Personne n'est connecte pour le moment)\n");
+    else {
+        for (int i = 0; i < nb_utilisateurs; i++)
+            printf("- %s (%s)\n", user_table[i].pseudo, format_ip(user_table[i].ip));
+    }
+    printf("====================================\n");
 }
 
-// Envoie le code '4' au serveur local pour un message prive
-int beuip_envoyer_prive(const char* pseudo_cible, const char* message_a_envoyer) {
-    char tampon_donnees[TAILLE_MAX_TAMPON];
-    tampon_donnees[0] = '4';
-    strcpy(&tampon_donnees[1], "BEUIP");
-    strcpy(&tampon_donnees[6], pseudo_cible);
-    int position_message = 6 + strlen(pseudo_cible) + 1; 
-    strcpy(&tampon_donnees[position_message], message_a_envoyer);
-    int taille_donnees = position_message + strlen(message_a_envoyer) + 1;
-
-    return envoyer_udp_local(tampon_donnees, taille_donnees);
+void beuip_cmd_prive(char *message, char *pseudo_cible) {
+    unsigned long ip_cible = 0;
+    for (int i = 0; i < nb_utilisateurs; i++) {
+        if (strcmp(user_table[i].pseudo, pseudo_cible) == 0) {
+            ip_cible = user_table[i].ip; break;
+        }
+    }
+    if (ip_cible != 0) {
+        char tampon[LBUF];
+        tampon[0] = '9'; strcpy(&tampon[1], "BEUIP"); strcpy(&tampon[6], message);
+        struct sockaddr_in Dest; memset(&Dest, 0, sizeof(Dest));
+        Dest.sin_family = AF_INET; Dest.sin_port = htons(PORT); Dest.sin_addr.s_addr = htonl(ip_cible);
+        sendto(sid, tampon, 6 + strlen(message) + 1, 0, (struct sockaddr*)&Dest, sizeof(Dest));
+        printf("Message envoye a %s.\n", pseudo_cible);
+    } else {
+        printf("Erreur : Pseudo '%s' introuvable.\n", pseudo_cible);
+    }
 }
 
-// Envoie le code '5' au serveur local pour un message a tout le monde
-int beuip_envoyer_tous(const char* message_global) {
-    char tampon_donnees[TAILLE_MAX_TAMPON];
-    tampon_donnees[0] = '5';
-    strcpy(&tampon_donnees[1], "BEUIP");
-    strcpy(&tampon_donnees[6], message_global);
-    int taille_donnees = 6 + strlen(message_global) + 1;
+void beuip_cmd_tous(char *message) {
+    char tampon[LBUF];
+    tampon[0] = '8'; strcpy(&tampon[1], "BEUIP"); strcpy(&tampon[6], message);
+    int count = 0;
+    for (int i = 0; i < nb_utilisateurs; i++) {
+        if (strcmp(user_table[i].pseudo, mon_pseudo) != 0) {
+            struct sockaddr_in Dest; memset(&Dest, 0, sizeof(Dest));
+            Dest.sin_family = AF_INET; Dest.sin_port = htons(PORT); Dest.sin_addr.s_addr = htonl(user_table[i].ip);
+            sendto(sid, tampon, 6 + strlen(message) + 1, 0, (struct sockaddr*)&Dest, sizeof(Dest));
+            count++;
+        }
+    }
+    printf("Message diffuse a %d etudiant(s).\n", count);
+}
 
-    return envoyer_udp_local(tampon_donnees, taille_donnees);
+void beuip_cmd_arret() {
+    char tampon[LBUF];
+    snprintf(tampon, sizeof(tampon), "0BEUIP%s", mon_pseudo);
+    struct sockaddr_in BcastSock; memset(&BcastSock, 0, sizeof(BcastSock));
+    BcastSock.sin_family = AF_INET; BcastSock.sin_port = htons(PORT); BcastSock.sin_addr.s_addr = inet_addr(ADRESSE_BROADCAST);
+    sendto(sid, tampon, strlen(tampon), 0, (struct sockaddr *)&BcastSock, sizeof(BcastSock));
 }

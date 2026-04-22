@@ -10,21 +10,28 @@
 #include "gescom.h"
 #include "colors.h"
 #include "creme.h"
+#include <pthread.h>
 
 #define FICHIER_HISTORIQUE ".historique_biceps" // Stockage de l'historique 
 
 // Variable globale pour stocker le PID du processus serveur en arriere-plan
-pid_t pid_serveur_beuip = 0;
+//pid_t pid_serveur_beuip = 0;
+
+//Variable thread
+pthread_t thread_serveur_beuip = 0;
+int serveur_actif = 0; // Flag pour indiquer si le serveur est actif
 
 // Fonction exit : quitte le programme
 int Sortie(int N, char *P[]) { 
-    // Si le serveur beuip tourne, on l'arrete avec code 0 avant de quitter
-    if (pid_serveur_beuip > 0) {
+    //On change la logique de la fonction en remplaçant par l'utilisation des threads
+    if (serveur_actif) {
         printf("[biceps] Arret du serveur BEUIP en cours...\n");
-        //kill() envoie un signal au processus identifié par pid_serveur_beuip, ici SIGTERM pour demander une terminaison propre du serveur
-        kill(pid_serveur_beuip, SIGTERM);
-        //waitpid() est utilisée pour attendre la fin du processus serveur_beuip après lui avoir envoyé le signal de terminaison, afin de s'assurer qu'il se termine correctement
-        waitpid(pid_serveur_beuip, NULL, 0); 
+        
+        // pthread_cancel() envoie une requete d'annulation au thread identifie par thread_serveur_beuip
+        pthread_cancel(thread_serveur_beuip);
+        
+        // pthread_join() est utilisee pour attendre la fin du thread apres lui avoir demande de s'arreter, afin de s'assurer qu'il se termine correctement
+        pthread_join(thread_serveur_beuip, NULL); 
     }
 
     write_history(FICHIER_HISTORIQUE); // Sauvegarde du fichier d'historique
@@ -82,45 +89,49 @@ int commande_beuip(int N, char **P) {
 
     if (strcmp(P[1], "start") == 0) {
         if (N < 3) {
-            printf("Erreur : Il manque le pseudo. (ex: beuip start titi)\n");
+            printf("Erreur : Il manque le pseudo. (ex: beuip start toto)\n");
             return 1;
         }
-        if (pid_serveur_beuip > 0) {
-            printf("Erreur : Un serveur BEUIP tourne deja (PID: %d)\n", pid_serveur_beuip);
+        // On utilise notre nouvelle variable globale serveur_actif
+        if (serveur_actif) {
+            printf("Erreur : Un serveur BEUIP tourne deja.\n");
             return 1;
         }
 
-        // CREATION DU PROCESSUS FILS POUR LE SERVEUR BEUIP
-        // on fait un processus fils pour le serveur afin de pouvoir continuer à utiliser le client dans le processus père (biceps) et d'avoir un serveur qui tourne en arrière-plan
-        //fork() permet de dupliquer le processus courant
-        pid_serveur_beuip = fork();
-
-        // Gestion des erreurs de fork et différenciation entre processus père et fils
-        if (pid_serveur_beuip < 0) {
-            perror("fork erreur");
-        } else if (pid_serveur_beuip == 0) {
-            // On est dans le fils, on lance le serveur -> fonction bloquante de creme.c
-            beuip_serveur(P[2]);
-            exit(0); // Ici si beuip_serveur() s'arrete, le fils meurt
+        
+        char *pseudo_pour_thread = strdup(P[2]);
+        // Création du thread pour le serveur UDP
+        // pthread_create() permet de lancer la fonction serveur_udp dans un thread en arriere-plan
+        // P[2] est le pseudo, on le passe en parametre au thread 
+        if (pthread_create(&thread_serveur_beuip, NULL, serveur_udp, (void*)pseudo_pour_thread) != 0) {
+            perror("Erreur lors de la creation du thread serveur");
+            free(pseudo_pour_thread); // Libération de la mémoire en cas d'erreur
         } else {
-            // On est dans le pere, on a juste lance le fils en arriere-plan.
-            printf("[biceps] Serveur BEUIP lance en arriere-plan (PID: %d) avec le pseudo '%s'.\n", pid_serveur_beuip, P[2]);
+            serveur_actif = 1; // Le serveur tourne !
+            printf("[biceps] Serveur UDP lance en arriere-plan (Thread) avec le pseudo '%s'.\n", P[2]);
         }
     } 
     else if (strcmp(P[1], "stop") == 0) {
         // On verifie d'abord que le serveur tourne avant d'essayer de l'arreter
-        if (pid_serveur_beuip == 0) {
+        if (!serveur_actif) {
             printf("Aucun serveur BEUIP n'est en cours d'execution.\n");
             return 1;
         }
         
-        // On envoie le signal SIGTERM au fils pour déclencher gerer_arret() dans creme.c
-        printf("[biceps] Envoi du signal d'arret au serveur (PID: %d)...\n", pid_serveur_beuip);
-        kill(pid_serveur_beuip, SIGTERM);
+        printf("[biceps] Arret du serveur en cours...\n");
+
+        // On prévient les autres avant de couper 
+        commande('0', NULL, NULL);
         
-        // On attend que le fils se termine vraiment pour eviter un processus zombie
-        waitpid(pid_serveur_beuip, NULL, 0);
-        pid_serveur_beuip = 0; // On reinitialise le PID car le serveur est maintenant arrete
+        // beuip_envoyer_deconnexion(); 
+
+        // pthread_cancel() envoie une requete d'annulation au thread = kill
+        pthread_cancel(thread_serveur_beuip);
+        
+        // pthread_join() attend que le thread se termine vraiment = waitpid
+        pthread_join(thread_serveur_beuip, NULL);
+        
+        serveur_actif = 0; // On reinitialise le statut car le serveur est maintenant arrete
         printf("[biceps] Serveur BEUIP arrete.\n");
     } 
     else {
@@ -144,20 +155,22 @@ int commande_mess(int N, char **P) {
     }
 
     if (strcmp(P[1], "liste") == 0) {
-        beuip_demander_liste();
+        // Remplacement par la nouvelle fonction centralisee: code '3'
+        commande('3', NULL, NULL);
     } 
     else if (strcmp(P[1], "mp") == 0) {
         if (N < 4) {
             printf("Erreur : mess mp <pseudo> <message>\n");
             return 1;
         }
-        // Il faut reconstruire le message si l'utilisateur n'a pas mis de guillemets car gescom a decoupe la ligne en mots.
+        // Il faut reconstruire le message si l'utilisateur n'a pas mis de guillemets car gescom a decoupe la ligne en mots
         char message_complet[512] = "";
         for (int i = 3; i < N; i++) {
             strcat(message_complet, P[i]);
             if (i < N - 1) strcat(message_complet, " "); // Remettre les espaces
         }
-        beuip_envoyer_prive(P[2], message_complet);
+        // Remplacement par la nouvelle fonction centralisee: code '4', avec le message et le pseudo cible
+        commande('4', message_complet, P[2]);
     } 
     else if (strcmp(P[1], "mt") == 0) {
         if (N < 3) {
@@ -170,7 +183,8 @@ int commande_mess(int N, char **P) {
             strcat(message_complet, P[i]);
             if (i < N - 1) strcat(message_complet, " ");
         }
-        beuip_envoyer_tous(message_complet);
+        // Remplacement par la nouvelle fonction centralisee: code '5' avec le message et pas de pseudo cible
+        commande('5', message_complet, NULL);
     } 
     else {
         printf("Sous-commande inconnue pour 'mess'.\n");

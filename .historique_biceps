@@ -30,3 +30,17 @@ mess
 mess mt oh
 beuip stop
 exit
+mess
+mess liste
+beuip start alice
+mess mp bob salut 
+exit
+mess mp bob salut 
+beuip start bob
+beuip start bob
+beuip start alice
+mess liste
+beuip start alice
+mess liste
+mess mp bob salut 
+mess mp bob salut 
